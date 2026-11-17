@@ -196,6 +196,7 @@ grep -rn "api.tsukinkanban.com" js data
 | 説明ページ（アバウト、利用規約、データ元、サポーター） | `data/about.js`、`data/terms.js`、`data/data-source.js`、`data/supporter.js` |
 | 連絡先のメールアドレス | `data/about.js`、`data/data-source.js` の `data-eu`（アカウント）と `data-ed`（ドメイン）。`js/main-menu.js` が組み立てます |
 | 作者の GitHub、X、ストア、フォームへのリンク | `data/about.js`、`data/supporter.js` |
+| 「表示設定」ページの「使い方」「テーマ集」ボタン | `js/display-settings.js` の `MANUAL_URL`、`COLOR_THEMES_URL` |
 | 初期状態の 5 枚のカード | `data/data.js` の `railwayData` |
 | 「データ元」ページの対応路線リスト | `data/data-source.js`（手作業で管理しています。自分のバックエンドが実際に提供する路線に合わせてください） |
 
@@ -204,6 +205,8 @@ grep -rn "api.tsukinkanban.com" js data
 **初期カードの路線 ID は、必ず自分の辞書にある ID に書き換えてください。** 初期状態では東京の路線 ID が入っています。書き換えないと、初めて開いた人には、初期カードの路線がすべて「未知の路線」と表示されます。
 
 サイト名とロゴは、ソースコードのライセンスの対象外です（[NOTICE.md](https://github.com/Yu-En-Chen/tsukinkanban-web/blob/main/NOTICE.md) を参照）。自分のサイトを公開するときは、必ず自分のものに差し替えてください。
+
+「表示設定」ページの「使い方」「テーマ集」ボタンは、本サイト向けに作成した資料（通勤看板の名称で作られています）につながっています。必要に応じて、リンク先を差し替えるか、ボタンを削除してください。
 
 ### 2.3 フロントエンドに固定で書かれているデータの一覧
 
@@ -286,7 +289,7 @@ grep -rn "api.tsukinkanban.com" js data
 | インポートで使う固定のカード ID | `data/db.js:636` | 第 2.2 節を参照 |
 | 1 分ごとの更新のタイミング、同期時計の色が変わるしきい値（1 分、5 分） | `js/clock.js:154-195` | |
 | 履歴の更新の間隔（60 秒） | `js/history-daemon.js:182`、`215` | |
-| サイト名、ロゴ、説明ページ、連絡先、作者のリンク | 第 2.2 節を参照 | |
+| サイト名、ロゴ、説明ページ、連絡先、作者のリンク、「使い方」「テーマ集」のリンク | 第 2.2 節を参照 | |
 | Google Fonts（Apple 以外の端末だけ読み込みます） | `index.html:18-42`、`js/script.js:85-103` | |
 
 ### 2.4 サーバー停止時にフロントエンドが表示できるもの
