@@ -1,6 +1,6 @@
 # 通勤看板 フロントエンド：セルフホスティングガイド兼バックエンド API 仕様
 
-日本語 | [繁體中文](自行架設說明)
+日本語 | [繁體中文](自行架設說明) | [English](Self-Hosting-Guide)
 
 本書は、このフロントエンドを使って自分でサイトを運用したい方に向けた説明書です。
 
@@ -39,7 +39,7 @@
 
 - HTML / CSS / JavaScript（ES Modules）だけで作られています。フレームワーク、外部モジュール、ビルド工程はありません。
 - ローカルで動かすには、リポジトリのルートで `python3 -m http.server 8000` を実行し、`http://localhost:8000` を開きます。
-- 本番サイトは現在 GitHub Pages で配信しています。静的ファイルを配信できるホスティングであれば、どこでも動作します。
+- 本番サイトは現在 Cloudflare Pages で配信しており、公開時に JS・CSS を最小化しています（`npm run build`）。静的ファイルを配信できるホスティングサービスであれば、どこでも動作します。
 - 利用者のカードと設定はブラウザの中だけに保存されます（IndexedDB。使えない環境では localStorage）。サーバーには送信されません。
 
 | パス | 内容 |
@@ -195,7 +195,7 @@ grep -rn "api.tsukinkanban.com" js data
 | ロゴ | `img/logo.png` |
 | 説明ページ（アバウト、利用規約、データ元、サポーター） | `data/about.js`、`data/terms.js`、`data/data-source.js`、`data/supporter.js` |
 | 連絡先のメールアドレス | `data/about.js`、`data/data-source.js` の `data-eu`（アカウント）と `data-ed`（ドメイン）。`js/main-menu.js` が組み立てます |
-| 作者の GitHub、X、ストア、フォームへのリンク | `data/about.js`、`data/supporter.js` |
+| 作者の GitHub、X、Ko-fi へのリンク | `data/about.js`、`data/supporter.js` |
 | 「表示設定」ページの「使い方」「テーマ集」ボタン | `js/display-settings.js` の `MANUAL_URL`、`COLOR_THEMES_URL` |
 | 初期状態の 5 枚のカード | `data/data.js` の `railwayData` |
 | 「データ元」ページの対応路線リスト | `data/data-source.js`（手作業で管理しています。自分のバックエンドが実際に提供する路線に合わせてください） |
