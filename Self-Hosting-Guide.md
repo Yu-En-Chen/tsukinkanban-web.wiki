@@ -7,11 +7,11 @@ This guide is for anyone who wants to run their own site with this front end.
 This repository contains only the front end (a static website) and **no backend**. All live data comes from an API server, and the front end contains no keys. To get the site running, you need to:
 
 1. Put this repository on any static host as a website (no build step is needed).
-2. Prepare your own backend that implements the 10 endpoints in chapters 4–9.
+2. Prepare your own backend that implements the 12 endpoints in chapters 4–9 (some, such as the 2 for train arrival information, are optional; see section 1.4).
 3. Replace the API URL hard-coded in the front end with your backend (chapter 2).
 4. Replace the branding, such as the site name and contact details (chapter 2).
 
-This guide is based on the front-end source code (reference version: `f83d28f` on `main`). It describes the API format the front end needs. How the backend fetches and processes data internally (for example, how delay minutes are calculated from train positions) cannot be seen from the front end and is outside the scope of this guide.
+This guide is based on the front-end source code (reference version: `e7b0e19` on `main`). It describes the API format the front end needs. How the backend fetches and processes data internally (for example, how delay minutes are calculated from train positions) cannot be seen from the front end and is outside the scope of this guide.
 
 **License**: the code is released under AGPL-3.0 ([LICENSE](https://github.com/Yu-En-Chen/tsukinkanban-web/blob/main/LICENSE)). If you modify it and publish your own site, you must release your modified source code under the same license. The name "通勤看板" (Tsukin Kanban) and its logo are not covered by the license and must be replaced with your own ([NOTICE.md](https://github.com/Yu-En-Chen/tsukinkanban-web/blob/main/NOTICE.md), in Japanese).
 
@@ -52,12 +52,14 @@ The app's interface text is in Japanese. Japanese strings that appear on screen 
 | `js/flights.js` | Flights |
 | `js/buses.js`, `js/bus-timetable.js` | Buses, stop timetables |
 | `js/ship.js` | Ferries |
+| `js/trains.js` | Train arrival information (the 「遅れ｜到着」 switch on line rows) |
 | `js/history-daemon.js`, `js/menu.js` | Fetching and displaying history |
 | `js/data-sources.js` | Data source status (notices when a data feed ends) |
 | `js/clock.js` | The sync clock in the top left, which also triggers the per-minute update |
 | `data/db.js`, `data/dictionary-db.js` | Browser-side databases |
 | `data/data.js` | The 5 default cards |
 | `data/route-id-migration.js` | Route ID rename table |
+| `data/line-prefs.js` | Export and import of per-line display settings (bus stops, train arrival view) |
 | `data/about.js`, `terms.js`, `data-source.js`, `supporter.js` | Content of the information pages in the menu |
 
 ### 1.2 Endpoints the front end calls
@@ -76,14 +78,17 @@ All are `GET` requests without any authentication. The current host is `https://
 | `/api/ship/schedule?date=YYYY-MM-DD` | Ferry sailings and service status | When a card contains a ferry route, the ferry page is opened, or a search matches ferry keywords; today's data every 5 minutes |
 | `/api/history/all` | Railway, flight and ferry history | Every 60 seconds |
 | `/api/sources` | Data source status | Once when the site opens |
+| `/api/train/station/{station name}?limit=4` | Train arrivals per station | While a line row is set to 「到着」 with stations picked; only while the card is open, every 60 seconds |
+| `/api/train/line/{line ID}` | All stations of a line and train positions | Every 60 seconds while the all-stations view is open; when the station picker opens |
 
-Bus and ferry requests are only sent when the user searches or a card contains them; they are not called otherwise.
+Bus and ferry requests are only sent when the user searches or a card contains them; they are not called otherwise. Train arrival information is only requested while the user has switched a line row to 「到着」 and that card is open (section 4.6).
 
 ### 1.3 Common conventions
 
 - **Format**: all responses are UTF-8 JSON.
 - **CORS**: the front end calls the API directly from its own domain, so the backend must return `Access-Control-Allow-Origin` (allowing your site's domain). Requests carry no custom headers, so there is no preflight.
 - **Errors**: while the backend is still initializing, the bus, ferry and timetable endpoints return HTTP 200 with `{ "error": "message" }`, and the front end shows the message or retries later. For `/api/status`, see section 4.5.
+- **Train arrival information**: for `/api/train/*`, any response with `error` is shown as 「準備中」 (being prepared) and retried later, whatever the HTTP status. These requests use `cache: 'no-store'`.
 - **Time**: ISO 8601 with `+09:00`; fields ending in `*_text` are `HH:MM` strings ready for display. Dates on the stop timetable and ferry pages, and "next departure" calculations, always use Japan time, regardless of the device time zone.
 - **Caching**: the front end uses `cache: 'no-store'` for `/api/status`, `/api/flights` and `/api/bus/*` (except timetables). The other endpoints use the browser default and can be cached by a CDN; `/api/history/all` deliberately has no parameters and currently relies on a 1-minute CDN cache.
 - **Names are IDs**: bus route names, operator IDs, ferry route names and railway route IDs are stored in users' cards. If the backend renames them, cards users have already saved stop working (railways have a fallback, see section 3.3).
@@ -104,6 +109,9 @@ Whatever keyword is searched, the front end calls both bus search endpoints (`/a
 | `/api/dictionary` | Required | With no cache in the browser: line names show 「未知の路線」 (unknown line), railway lines can't be found by search, and there are no official site links. With a cache, nothing changes, but new or renamed lines are not picked up |
 | `railway` in `/api/history/all` | Optional | Railway cards in 「通知・履歴」 (notifications and history) keep showing 「履歴データを同期中...」 (syncing history). Nothing else is affected |
 | `/api/sources` | Optional | Notices and countdowns for ended data feeds are not shown |
+| `train_support` in `/api/status` | Optional | Line rows show no 「遅れ｜到着」 switch, only per-direction delays (section 4.6) |
+| `/api/train/station/{station name}` | Optional | Trains for the stations picked in 「到着」 can't be shown. Needed if you return `train_support` |
+| `/api/train/line/{line ID}` | Optional | The all-stations view and station picker don't work. Needed if you return `train_support` |
 
 **Flights**
 
@@ -142,6 +150,8 @@ The endpoints themselves are required, but the following fields can be omitted. 
 | Type | Field | With it | Without it |
 |---|---|---|---|
 | Trains | `delay_minutes`, `advanced_details` | Lamps judged by minutes, per-direction delays shown (mode B) | Lamps judged from the text only (mode A) |
+| Trains | `train_count: 0` in `advanced_details` | Directions with no trains running show 「列車なし」 (no trains); when every direction has 0, the line shows 「列車なし」 (speech bubble) | Directions left out are not shown. If all are left out, it is treated as "no data" and the line stays normal |
+| Trains | `train_support` | The 「遅れ｜到着」 switch is shown (section 4.6) | Not shown |
 | Trains | Dictionary `kana`, `en` | Search by kana and English | Search by line name and operator name only |
 | Trains | Dictionary `hex`, `url` | Preview cards use the line color; official site link | Preview cards are dark gray; no official site link |
 | Trains | `_meta.server_time` | The sync clock shows server time | Shows device time |
@@ -168,7 +178,7 @@ The endpoints themselves are required, but the following fields can be omitted. 
 
 `api.tsukinkanban.com` is the API for Tsukin Kanban only. When running your own site, replace every location below with your own backend instead of connecting to this server.
 
-The API host is hard-coded in 10 places across 6 files. This command lists them all:
+The API host is hard-coded in 11 places across 7 files. This command lists them all:
 
 ```bash
 grep -rn "api.tsukinkanban.com" js data
@@ -181,6 +191,7 @@ grep -rn "api.tsukinkanban.com" js data
 | `js/script.js`, `js/flights.js` | `FLIGHTS_API_URL` (1 place each) | `/api/flights` |
 | `js/buses.js` | `BUS_API_BASE` | `/api/bus` (also used by `bus-timetable.js`) |
 | `js/ship.js` | `SHIP_API_BASE` | `/api/ship` |
+| `js/trains.js` | `TRAIN_API_BASE` | `/api/train` |
 | `js/ship.js`, `js/history-daemon.js` | `HISTORY_ALL_URL`, written directly in `fetch` | `/api/history/all` |
 | `js/data-sources.js` | `SOURCES_URL` | `/api/sources` |
 
@@ -209,7 +220,7 @@ The 「使い方」 and 「テーマ集」 buttons on the 「表示設定」 pag
 
 ### 2.3 Data hard-coded in the front end (with locations)
 
-Line numbers are as of `f83d28f`. If the code has changed since, search for the names or text in the table.
+Line numbers are as of `e7b0e19`. If the code has changed since, search for the names or text in the table.
 
 The short version:
 
@@ -222,44 +233,48 @@ The short version:
 | Item | Location | Notes |
 |---|---|---|
 | The 5 default cards (card name, color, route IDs) | `data/data.js:15-41` | IDs only; line names come from the dictionary |
-| Route ID rename table (4 lines) | `data/route-id-migration.js:5-10` | See section 3.3 |
+| Route ID rename table (5 lines) | `data/route-id-migration.js:5-11` | See section 3.3 |
 | List of supported lines on the 「データ元」 page (operator and line names as text) | `data/data-source.js:57-169` | Maintained by hand. Descriptive text only; does not affect functionality |
-| 「未知の路線」 (unknown line) and 「不明」 (unknown) shown when a line is missing from the dictionary | `js/script.js:2938` | |
-| 「更新中...」 (updating) shown before the status arrives | `js/script.js:2940-2943` | |
-| 「通信エラー」 (communication error) and its explanation, shown when the server can't be reached | `js/script.js:2945-2952` | |
-| Default status 「監視中」 (monitoring) used in search and preview | `js/script.js:2182`, `2254-2260` | |
-| Lamp rules: 5-minute and 15-minute delay thresholds, keywords used for judging | `js/script.js:2956-3005` (cards), `2076-2114` (search), `2263-2301` (preview) | The same rules are written in 3 places; change them together |
-| Color thresholds for per-direction delays | `js/script.js:631-635`, `3891-3895` | 2 places |
-| Descriptions on cards (「すべての路線は平常通り運転しています。」 "all lines are running normally", etc.) | `js/script.js:3041-3061` | |
+| 「未知の路線」 (unknown line) and 「不明」 (unknown) shown when a line is missing from the dictionary | `js/script.js:2981` | |
+| 「更新中...」 (updating) shown before the status arrives | `js/script.js:2983-2986` | |
+| 「通信エラー」 (communication error) and its explanation, shown when the server can't be reached | `js/script.js:2988-2995` | |
+| Default status 「監視中」 (monitoring) used in search and preview | `js/script.js:2222`, `2419-2425` | |
+| Lamp rules: 5-minute and 15-minute delay thresholds, keywords used for judging | `js/script.js:2999-3053` (cards), `2224-2262` (search), `2428-2469` (preview) | The same rules are written in 3 places; change them together |
+| Color thresholds for per-direction delays | `js/script.js:645-652`, `2319-2324` | 2 places |
+| Descriptions on cards (「すべての路線は平常通り運転しています。」 "all lines are running normally", etc.) | `js/script.js:3089-3112` | |
 | End-of-feed notices (including operator names and dates), 30-day countdown | `js/data-sources.js:6-9`, `52` | See chapter 9 |
 | Notes on the history page (「最新5件」 latest 5 entries, 「毎日03:00にリセット」 reset daily at 03:00) | `js/menu.js:489-491` | Match these to your backend's retention rules |
+| 「列車なし」 (no trains) check and wording | `js/script.js:43-52` | See section 4.4 |
+| Train arrival information: update interval (60 seconds), trains shown per direction (2), `train_support` values that show the switch, train type classes | `js/trains.js:12-22` | See section 4.6 |
+| Train type colors (per `type_class`) | `.tc-*` in `css/train.css` | |
+| Google Maps search keyword for stations (station name + 「駅」) | `js/trains.js:544` | |
 
 **Flights**
 
 | Item | Location | Notes |
 |---|---|---|
 | Airline official sites (ANA, JAL, Skymark, Peach, Jetstar, AIRDO, Solaseed, StarFlyer) | `js/header.js:514-530` | Matched against the `airline` text |
-| Airport official sites (Haneda, Narita) | `js/header.js:546-550`, `js/script.js:965-968` | 2 places |
+| Airport official sites (Haneda, Narita) | `js/header.js:546-550`, `js/script.js:1005-1008` | 2 places |
 | Airline colors (the same 8 airlines) | `js/flights.js:589-608` | Other airlines use the default blue |
 | Airport names (NRT, HND) | `js/flights.js:53-56` | |
 | Japanese domestic airport codes (to decide 「NRT国内線」 NRT domestic and 「HND国際線」 HND international) | `js/flights.js:63` | |
 | English status codes → Japanese | `js/flights.js:186-194`, `282-290` | 2 places (search results, cards) |
 | English remarks → Japanese | `js/flights.js:22-40` | |
 | Lamp and color thresholds (15, 20, 25, 30 minutes), status categories | `js/flights.js:199-256`, `308-369` | 2 places |
-| Google Maps search keywords (羽田空港, 成田空港, ターミナル) | `js/script.js:874-897` | See section 5.4 |
-| Text shown when a flight can't be found | `js/script.js:2864-2875` | |
+| Google Maps search keywords (羽田空港, 成田空港, ターミナル) | `js/script.js:914-938` | See section 5.4 |
+| Text shown when a flight can't be found | `js/script.js:2904-2917` | |
 | String used to detect "no history for arrivals" | `js/history-daemon.js:21` | Must match the remark text from the backend |
 
 **Buses**
 
 | Item | Location | Notes |
 |---|---|---|
-| Operator colors (`Toei`, `YokohamaMunicipal`, `SeibuBus`) | `js/buses.js:30-34` | Other operators use the default green |
-| Update interval (55 seconds) | `js/buses.js:8-9` | |
-| Delay thresholds | `js/buses.js:14-27` | See section 6.7 |
-| Crowding keywords (満員 full, 混雑 crowded, 立席 standing, 空 empty) | `js/buses.js:1184-1187` | |
-| Google Maps search keyword (stop name + 「 バス停」 bus stop) | `js/buses.js:1475` | |
-| Search conditions (at least 2 characters, 250 ms wait, 60-second cache, 6 routes per operator) | `js/buses.js:792-847` | |
+| Operator colors (`Toei`, `YokohamaMunicipal`, `SeibuBus`) | `js/buses.js:31-35` | Other operators use the default green |
+| Update interval (55 seconds) | `js/buses.js:9-10` | |
+| Delay thresholds | `js/buses.js:15-28` | See section 6.7 |
+| Crowding keywords (満員 full, 混雑 crowded, 立席 standing, 空 empty) | `js/buses.js:1185-1188` | |
+| Google Maps search keyword (stop name + 「 バス停」 bus stop) | `js/buses.js:1476` | |
+| Search conditions (at least 2 characters, 250 ms wait, 60-second cache, 6 routes per operator) | `js/buses.js:793-848` | |
 | Timetable timeout, retries, cache time and day-type labels | `js/bus-timetable.js:7-11` | |
 
 Operator names and official sites come from `label` and `url` in the `/api/bus/*` responses.
@@ -283,13 +298,13 @@ Ferry route names come from `routes[].route` in `/api/ship/schedule`.
 
 | Item | Location | Notes |
 |---|---|---|
-| API URL (10 places) | See section 2.1 | |
-| Limits on cards and lines (5 shown, 5 hidden, 6 lines per card, card names up to 10 characters) | `js/add-panel.js:426`, `436`, `671`; `js/route-appender.js:77`; `js/personalization.js:778`, `1605`; `data/db.js:599-619` | |
-| Fixed card IDs used by import | `data/db.js:636` | See section 2.2 |
+| API URL (11 places) | See section 2.1 | |
+| Limits on cards and lines (5 shown, 5 hidden, 6 lines per card, card names up to 10 characters) | `js/add-panel.js:426`, `436`, `671`; `js/route-appender.js:77`; `js/personalization.js:778`, `1605`; `data/db.js:589-616` | |
+| Fixed card IDs used by import | `data/db.js:633` | See section 2.2 |
 | Timing of the per-minute update, sync clock color thresholds (1 minute, 5 minutes) | `js/clock.js:154-195` | |
 | History update interval (60 seconds) | `js/history-daemon.js:182`, `215` | |
 | Site name, logo, information pages, contact details, the author's links, and the 「使い方」 and 「テーマ集」 links | See section 2.2 | |
-| Google Fonts (loaded only on non-Apple devices) | `index.html:18-42`, `js/script.js:85-103` | |
+| Google Fonts (loaded only on non-Apple devices) | `index.html:18-42`, `js/script.js:95-114` | |
 
 ### 2.4 What the front end can still show when the server is down
 
@@ -303,6 +318,7 @@ The front end copes with a server outage through the browser cache, not by hard-
 | Flights | Not found by search; cards show 「最新情報を取得できません」 | Shows only the flight number, airline, departure/arrival and destination, plus 「最新情報を取得できません」. Times, service status, terminals and gates are not shown (shown as usual if the last successful fetch was less than 5 minutes ago) |
 | Ferries | 「取得中」 | If fetched earlier that day, the cached content is shown |
 | Buses | 「更新中...」 | 「更新中...」 |
+| Train arrival information | 「到着情報を取得できません」 (can't get arrival information) | 「到着情報を取得できません」 |
 | Hard-coded official site links, Google Maps, information pages | Work | Work |
 | Sync clock in the top left | Shows the device time when the page was opened; does not change color | Shows the time of the last sync; turns yellow after 1 minute and red after 5 minutes |
 
@@ -334,7 +350,9 @@ If the first ID on a card contains neither `.` nor `:`, the whole card is treate
 - Up to 5 cards on screen, plus up to 5 hidden.
 - Up to 6 lines per card. Railways, buses and ferry routes can be mixed on the same card.
 - A flight card holds one flight only and can't be mixed with other types.
-- The export format is an array: `[{ "name": "card name", "hex": "#009100", "routes": ["ID", …] }]`. When exporting colors only, it is `["#009100", …]`. On import, card names are limited to 40 characters.
+- The export format is an array: `[{ "name": "card name", "hex": "#009100", "routes": ["ID", …], "lineSettings": { "ID": { … } } }]`. When exporting colors only, it is `["#009100", …]`. On import, card names are limited to 40 characters.
+- Only the cards shown on screen are exported (hidden cards are not included).
+- `lineSettings` holds per-line display settings: for buses, the direction, preview stops and collapsed state; for trains, delays/arrivals, the stations to show arrivals for, the train type filter and the direction. Only lines with settings are included, and the field is left out when there are none. The older format without `lineSettings` can still be imported.
 
 ### 3.3 Renaming railway route IDs
 
@@ -352,7 +370,7 @@ Each card has 7 lamps in the top right corner, stored in the code as an array of
 | 3 | × | Major delay, suspension, cancellation, error, no service today |
 | 4 | △ | Delays, conditional sailing, etc. |
 | 5 | 〇 | Normal |
-| 6 | Speech bubble | Announcement, data being checked, actual status can't be confirmed |
+| 6 | Speech bubble | Announcement, data being checked, actual status can't be confirmed, no trains running |
 
 ---
 
@@ -414,9 +432,10 @@ Keyed by route ID, plus a `_meta` entry.
     "message": "平常どおり運転しています",
     "delay_minutes": 8,
     "update_time": "10:00",
+    "train_support": "realtime",
     "advanced_details": [
       { "direction_name": "内回り", "max_delay": 8, "train_count": 3 },
-      { "direction_name": "外回り", "max_delay": 2, "train_count": 0 }
+      { "direction_name": "外回り", "max_delay": 0, "train_count": 0 }
     ]
   }
 }
@@ -431,6 +450,7 @@ Keyed by route ID, plus a `_meta` entry.
 | `delay_minutes` | No | The line's current delay in minutes. Absent or 0 means there is no minute data |
 | `update_time` | Yes | `HH:MM`. `--:--` or an empty string shows `--:--`; `----` or `本日公式発表なし` shows 「公式発表なし」 (no official announcement) |
 | `advanced_details` | No | Per-direction delays, see 4.3 |
+| `train_support` | No | Support for train arrival information, see 4.6 |
 | `url` | No | Official site. Shown as a link when the status is 「提供終了」 (feed ended); the dictionary's `url` is used when absent |
 
 ### 4.3 The two modes
@@ -450,7 +470,9 @@ Each entry in `advanced_details` is one direction:
 |---|---|
 | `direction_name` | Direction name, shown as is. A form that makes the destination clear is recommended (e.g. 「大宮・上野・東京方面」, toward Omiya / Ueno / Tokyo) |
 | `max_delay` | The largest delay in minutes in this direction. 5 or less shows 「平常」 (normal), 6–15 yellow, 16 or more red |
-| `train_count` | Number of trains; when greater than 0, shown as 「(N列車)」 (N trains) |
+| `train_count` | Number of trains. When greater than 0, shown as 「(N列車)」 (N trains); when 0, shown as 「列車なし」 (no trains) instead of 「平常」 (normal) |
+
+**List directions with no trains running too** (`train_count: 0`, `max_delay: 0`); the front end uses this to show 「列車なし」. When `advanced_details` is missing or an empty array, it is treated as "no data", not as "no trains" (to tell it apart from a failed fetch). Don't return this field for lines without train location data. Keep the order of the directions the same every time.
 
 How directions are named and how through trains are classified (Shonan-Shinjuku Line, Ueno-Tokyo Line) is the backend's job; the front end only displays them.
 
@@ -465,13 +487,14 @@ Each line is checked in the following order, stopping at the first match:
 | 3 | `status_type` is `非対応` (unsupported), `対象外` (not covered), `提供終了` (feed ended) or `更新中...` (updating), or `status_text` is `公式発表なし` (no official announcement) or `情報なし` (no information) | Speech bubble only, no green lamp |
 | 4 | `delay_minutes` is greater than 0 | 5 or less 〇; 6–15 △; 16 or more × |
 | 5 | The message is not a normal message, and `status_text` contains 「異常」 (abnormal), or `message` contains 「遅延」 (delay), or `status_type` contains 「見合わせ」 (suspended) or 「運転変更」 (service change) | △ |
-| 6 | Anything else | 〇 |
+| 6 | The message is a normal message, `advanced_details` has at least 1 entry, and every direction has `train_count: 0` (and `max_delay` of 5 or less) | Speech bubble only (no 〇). The badge shows 「列車なし」 and the description 「現在、運行中の列車はありません。」 (no trains are running right now) |
+| 7 | Anything else | 〇 |
 
 - **Normal message**: `message` contains any of 「ありません」 (none), 「平常」 (normal), 「正常」 (normal) or 「取得しています」 (fetching).
 - **The speech bubble also lights when**: `message` has content but is not a normal message, or `status_type` or `message` contains 「お知らせ」 (notice).
 - **Weather lamps**: `message` contains 「地震」 (earthquake), 「雨」 (rain), 「台風」 (typhoon) or 「雪」 (snow).
 
-A card's lamps are the union of the lamps of all lines on the card.
+A card's lamps are the union of the lamps of all lines on the card. When every line on the card is 「列車なし」, the card description is 「現在、運行中の列車はありません。」; when mixed with lines running normally, it is 「一部の路線は現在、運行中の列車がありません。」 (some lines have no trains running right now).
 
 ### 4.5 Special states
 
@@ -493,6 +516,121 @@ When `/api/status` itself has a problem:
 | A line is missing from the response | That line shows 「更新中...」 (speech bubble) |
 
 The sync clock in the top left turns yellow 1 minute or more after the last successful sync, and red after 5 minutes or more.
+
+### 4.6 Train arrival information (optional)
+
+When a line in `/api/status` has `train_support`, the card row for that line shows a 「遅れ｜到着」 (delays | arrivals) switch at the bottom. If you don't return `train_support`, only the per-direction delays are shown, as before.
+
+| View | Content | Endpoint used |
+|---|---|---|
+| 遅れ (delays, default) | Per-direction delays (section 4.3) | `/api/status` only |
+| 到着 (arrivals) | Trains coming to the stations the user picked (up to 2): train type, destination, predicted arrival | `/api/train/station/{station name}` |
+| 全駅を表示 (all stations) | Every station in each direction, trains running between stations or stopped at one, and each station's predicted arrival | `/api/train/line/{line ID}` |
+
+- The first time the user switches to 「到着」 (no stations picked yet), the 「全駅を表示」 view opens first, with a 「駅を選ぶ」 (pick stations) prompt at the top. Once stations are picked, the view changes to show only those stations.
+- Tapping a station name in the all-stations view opens a menu for Google Maps (searching for the station name + 「駅」).
+- Requests are only sent while the card is open and set to 「到着」. Each URL is fetched at most once every 60 seconds. 「あとN分」 (in N min) is recalculated from `eta` every 15 seconds, so it keeps counting down between fetches.
+- The view, the picked stations, the train type filter and the direction in the all-stations view are saved in the browser per line, and are included in the settings export (section 3.2, chapter 10).
+
+**Values of `train_support`**
+
+| Value | Switch | What 「到着」 shows |
+|---|---|---|
+| `realtime` | Shown | Predicted arrivals, delays, 「停車中」 (stopped at the station) |
+| `timetable` | Shown | Scheduled times, with a note saying so |
+| `positions` | Shown | No arrival predictions, so it opens the all-stations view straight away |
+| `loading` | Shown | A 「準備中」 (being prepared) note |
+| `none`, `ended`, unknown values, field missing | Not shown | － |
+
+**`GET /api/train/station/{station name}?limit=4`**
+
+Called once for each picked station. When filtering by train type, it fetches with `limit=10` so that enough trains remain after filtering. The fields the front end uses:
+
+```jsonc
+{
+  "loading": [],
+  "results": [{
+    "operator": "YokohamaMunicipal",
+    "live": { "state": "ok" },
+    "stations": [{
+      "name": "新横浜",
+      "railways": [{
+        "id": "odpt.Railway:YokohamaMunicipal.Blue",
+        "support": "realtime",
+        "directions": [{
+          "name": "上り",
+          "title": "あざみ野方面",
+          "trains": [{
+            "type": "快速", "type_class": "rapid",
+            "destination": "あざみ野",
+            "scheduled_text": "11:50",
+            "eta": "2026-11-18T11:50:00+09:00", "eta_text": "あと2分",
+            "delay_minutes": 0, "realtime": true, "stopped": false,
+            "position": { "from": "岸根公園", "to": "新横浜" }
+          }]
+        }]
+      }]
+    }]
+  }]
+}
+```
+
+| Field | Description |
+|---|---|
+| `stations[].name` | Station name. A station whose name matches exactly is used first; otherwise the first station that includes this line |
+| `railways[].id` | The same line ID as in `/api/status`. Only this line's part is shown |
+| `railways[].support` | For `none`, `ended` and `loading`, a note is shown instead of trains |
+| `directions[].title` | Direction name (e.g. 「あざみ野方面」 toward Azamino). Falls back to `name` |
+| `trains[]` | Sort by arrival time. The first 2 trains per direction are shown (when filtering, the first 2 after filtering) |
+| `type`, `type_class` | The type name is shown as is; its color depends only on `type_class` (`local`, `rapid`, `express`, `limited_express`; anything else is `other`). Trains without a type are labeled 「列車」 (train) |
+| `destination` | Shown as 「○○行」 (bound for ○○). When missing (loop lines and the like), `position` is used to show 「次は○○」 (next stop ○○, while running) or 「○○ 停車中」 (stopped at ○○, at another station) |
+| `eta`, `eta_text` | Predicted arrival, shown on the right. Trains with `realtime: false` show `scheduled_text` instead |
+| `stopped` | `true` means the train is stopped at this station; the right side shows 「停車中」 |
+| `delay_minutes` | Shown as 「+N分」 when greater than 0. `null` means unknown |
+| `live.state` | When `error`, a note says live information can't be retrieved |
+| Top-level `loading` | When it includes the line's operator (the part after `odpt.Railway:` in the line ID) and there are no results, 「準備中」 is shown |
+
+**`GET /api/train/line/{line ID}`**
+
+Called while the all-stations view is open, and when the station picker opens (not refetched within 10 minutes). The `:` and `.` in the line ID are sent unencoded (e.g. `/api/train/line/odpt.Railway:Toei.Asakusa`).
+
+```jsonc
+{
+  "loading": [],
+  "results": [{
+    "live": { "state": "ok" },
+    "railways": [{
+      "id": "odpt.Railway:YokohamaMunicipal.Blue",
+      "support": "realtime",
+      "directions": [{
+        "title": "あざみ野方面",
+        "stations": [{
+          "name": "新横浜",
+          "eta": "2026-11-18T11:50:00+09:00", "eta_text": "あと2分",
+          "next_text": "11:50",
+          "trains_approaching": [
+            { "type": "快速", "type_class": "rapid", "destination": "あざみ野", "delay_minutes": 0, "stopped": false }
+          ]
+        }]
+      }]
+    }]
+  }]
+}
+```
+
+| Field | Description |
+|---|---|
+| `directions[]` | Become the direction buttons |
+| `stations[]` | List them in running order. Also used for the station picker (stations from all directions, merged without duplicates) |
+| `eta` / `eta_text`, `next_text` | Right side of each station: predicted arrival; otherwise 「次HH:MM」 (next HH:MM); otherwise 「--」 |
+| `trains_approaching[]` | `stopped: false` means between the previous station and this one; `true` means stopped at this station. Both are shown as separate rows just above the station; stopped trains are labeled 「停車中」 |
+
+**Common**
+
+- When the top level has `error` (initializing), 「準備中」 is shown and the request is retried a little later, whatever the HTTP status.
+- When the server can't be reached, 「到着情報を取得できません」 (can't get arrival information) is shown. Data fetched earlier stays on screen, and the 「到着情報 HH:MM 時点」 (arrivals as of HH:MM) line at the bottom gets a warning mark after 3 minutes.
+- **Train type filter**: when the trains shown include 2 or more types, buttons for 「すべて」 (all) and each type appear.
+- `occupancy`, `train_number`, `type_code`, `destination_id` and `stops_away` are not used at the moment. Unknown fields are ignored.
 
 ---
 
@@ -1132,11 +1270,14 @@ When IndexedDB is unavailable (e.g. private browsing in some browsers), localSto
 | `Tsukin_Cached_BusData` | Cache of bus route data |
 | `Tsukin_Cached_ShipData`, `Tsukin_Cached_ShipData_Prev` | Today's and the previous day's sailings |
 | `Tsukin_Bus_Prefs` | Per bus route: direction, preview stops (up to 2), collapsed state |
+| `Tsukin_Train_Prefs` | Per railway line: delays/arrivals, stations to show arrivals for (up to 2), train type filter, direction in the all-stations view |
 | `Tsukin_Bus_RouteNames` | Original spelling of bus route names (full-width) |
 | `TsukinKanban_HiddenCards` | Hidden cards |
 | `tsukin_lite_mode` | Lightweight display mode. Forced on for non-Apple devices |
 | `tsukin_setting_*` | Display settings |
 | `tsukin_last_time`, `tsukin_last_sync_device_time` | Sync clock |
+
+The parts of `Tsukin_Bus_Prefs` and `Tsukin_Train_Prefs` that belong to the lines on each card are included in the settings export (section 3.2).
 
 ---
 
@@ -1146,9 +1287,10 @@ The front end never touches upstream data directly, but if you build your own ba
 
 | Data | Source | Notes |
 |---|---|---|
-| Railway service information, train locations | Public Transportation Open Data Center (ODPT) | |
+| Railway service information, train locations, timetables (train arrival information) | Public Transportation Open Data Center (ODPT) | |
 | Service information for JR East, Tobu, Seibu, Keikyu, Keio and Tokyu; train locations for JR East and Tobu; Narita and Haneda flights | Data provided only for the Open Data Challenge for Public Transportation 2026 | Scheduled to be available until the end of February 2027 |
 | Toei, Yokohama Municipal and Seibu buses | ODPT | |
+| Bureau of Transportation, Tokyo Metropolitan Government data (Toei Subway, Toden Arakawa Line, Nippori-Toneri Liner, Toei Bus) | Bureau of Transportation, Tokyo Metropolitan Government / ODPT | CC BY 4.0; the source must be credited |
 | Tokai Kisen timetables and service information | Tokai Kisen | Timetables are GTFS |
 | Oshima Bus timetables | Oshima Ryokaku Jidosha | GTFS |
 | Miyake Village Bus timetables | Miyake Village / ODPT | CC BY 4.0; the source must be credited |
@@ -1156,5 +1298,5 @@ The front end never touches upstream data directly, but if you build your own ba
 Points to note:
 
 - To use ODPT data, you need to register for your own developer account and key with ODPT. Keep the key on the backend only.
-- The source credits on the site (the 「データ元」 page, 「公共交通オープンデータセンターのデータを利用しています」 "this uses data from the Public Transportation Open Data Center" at the bottom of the timetable and ferry pages, and the CC BY 4.0 credit for the Miyake Village Bus) are there to meet the data's terms of use. If you use other data, adjust them to your actual sources rather than simply deleting them.
+- The source credits on the site (the 「データ元」 page, 「公共交通オープンデータセンターのデータを利用しています」 "this uses data from the Public Transportation Open Data Center" at the bottom of the timetable and ferry pages, and the CC BY 4.0 credits for the Bureau of Transportation, Tokyo Metropolitan Government and the Miyake Village Bus) are there to meet the data's terms of use. If you use other data, adjust them to your actual sources rather than simply deleting them.
 - Always check each provider's latest terms of use; this guide does not replace them.
