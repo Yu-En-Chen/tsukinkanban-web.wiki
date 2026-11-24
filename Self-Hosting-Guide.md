@@ -11,7 +11,7 @@ This repository contains only the front end (a static website) and **no backend*
 3. Replace the API URL hard-coded in the front end with your backend (chapter 2).
 4. Replace the branding, such as the site name and contact details (chapter 2).
 
-This guide is based on the front-end source code (reference version: `e7b0e19` on `main`). It describes the API format the front end needs. How the backend fetches and processes data internally (for example, how delay minutes are calculated from train positions) cannot be seen from the front end and is outside the scope of this guide.
+This guide is based on the front-end source code (reference version: `527b64e` on `main`). It describes the API format the front end needs. How the backend fetches and processes data internally (for example, how delay minutes are calculated from train positions) cannot be seen from the front end and is outside the scope of this guide.
 
 **License**: the code is released under AGPL-3.0 ([LICENSE](https://github.com/Yu-En-Chen/tsukinkanban-web/blob/main/LICENSE)). If you modify it and publish your own site, you must release your modified source code under the same license. The name "通勤看板" (Tsukin Kanban) and its logo are not covered by the license and must be replaced with your own ([NOTICE.md](https://github.com/Yu-En-Chen/tsukinkanban-web/blob/main/NOTICE.md), in Japanese).
 
@@ -220,7 +220,7 @@ The 「使い方」 and 「テーマ集」 buttons on the 「表示設定」 pag
 
 ### 2.3 Data hard-coded in the front end (with locations)
 
-Line numbers are as of `e7b0e19`. If the code has changed since, search for the names or text in the table.
+Line numbers are as of `527b64e`. If the code has changed since, search for the names or text in the table.
 
 The short version:
 
@@ -245,9 +245,9 @@ The short version:
 | End-of-feed notices (including operator names and dates), 30-day countdown | `js/data-sources.js:6-9`, `52` | See chapter 9 |
 | Notes on the history page (「最新5件」 latest 5 entries, 「毎日03:00にリセット」 reset daily at 03:00) | `js/menu.js:489-491` | Match these to your backend's retention rules |
 | 「列車なし」 (no trains) check and wording | `js/script.js:43-52` | See section 4.4 |
-| Train arrival information: update interval (60 seconds), trains shown per direction (2), `train_support` values that show the switch, train type classes | `js/trains.js:12-22` | See section 4.6 |
+| Train arrival information: update interval (60 seconds), trains shown per direction (2), `train_support` values that show the switch, train type classes | `js/trains.js:12-26` | See section 4.6 |
 | Train type colors (per `type_class`) | `.tc-*` in `css/train.css` | |
-| Google Maps search keyword for stations (station name + 「駅」) | `js/trains.js:544` | |
+| Google Maps search keyword for stations (station name + 「駅」) | `js/trains.js:547` | |
 
 **Flights**
 
@@ -536,11 +536,13 @@ When a line in `/api/status` has `train_support`, the card row for that line sho
 
 | Value | Switch | What 「到着」 shows |
 |---|---|---|
-| `realtime` | Shown | Predicted arrivals, delays, 「停車中」 (stopped at the station) |
-| `timetable` | Shown | Scheduled times, with a note saying so |
+| `realtime` | Shown | Predicted arrivals, delays, 「停車中」 (stopped at the station); trains that haven't left their first station yet show scheduled times |
+| `timetable` | Not shown | Timetable-only lines are not treated as arrival information (scheduled times are not mixed into arrival predictions) |
 | `positions` | Shown | No arrival predictions, so it opens the all-stations view straight away |
 | `loading` | Shown | A 「準備中」 (being prepared) note |
 | `none`, `ended`, unknown values, field missing | Not shown | － |
+
+If a line that was set to 「到着」 changes to `timetable` or another value without the switch, it goes back to the 「遅れ」 view automatically.
 
 **`GET /api/train/station/{station name}?limit=4`**
 
@@ -579,7 +581,7 @@ Called once for each picked station. When filtering by train type, it fetches wi
 |---|---|
 | `stations[].name` | Station name. A station whose name matches exactly is used first; otherwise the first station that includes this line |
 | `railways[].id` | The same line ID as in `/api/status`. Only this line's part is shown |
-| `railways[].support` | For `none`, `ended` and `loading`, a note is shown instead of trains |
+| `railways[].support` | For `timetable`, `none`, `ended` and `loading`, a note is shown instead of trains |
 | `directions[].title` | Direction name (e.g. 「あざみ野方面」 toward Azamino). Falls back to `name` |
 | `trains[]` | Sort by arrival time. The first 2 trains per direction are shown (when filtering, the first 2 after filtering) |
 | `type`, `type_class` | The type name is shown as is; its color depends only on `type_class` (`local`, `rapid`, `express`, `limited_express`; anything else is `other`). Trains without a type are labeled 「列車」 (train) |
